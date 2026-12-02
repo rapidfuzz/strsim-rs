@@ -725,7 +725,14 @@ pub fn sorensen_dice(a: &str, b: &str) -> f64 {
         return 1.0;
     }
 
-    if a.len() < 2 || b.len() < 2 {
+    // Bigrams are built in character space, so the guard and the denominator
+    // must use character counts. `String::len()` returns a UTF-8 byte count,
+    // which inflates the denominator for multibyte characters and deflates the
+    // score for non-ASCII input.
+    let a_len = a.chars().count();
+    let b_len = b.chars().count();
+
+    if a_len < 2 || b_len < 2 {
         return 0.0;
     }
 
@@ -746,7 +753,7 @@ pub fn sorensen_dice(a: &str, b: &str) -> f64 {
         });
     }
 
-    (2 * intersection_size) as f64 / (a.len() + b.len() - 2) as f64
+    (2 * intersection_size) as f64 / (a_len + b_len - 2) as f64
 }
 
 #[cfg(test)]
@@ -1299,5 +1306,20 @@ mod tests {
             0.77419,
             sorensen_dice("this has one extra word", "this has one word")
         );
+    }
+
+    #[test]
+    fn sorensen_dice_multibyte() {
+        // Bigrams are counted per character, so the score must be based on
+        // character counts rather than UTF-8 byte lengths. Previously these
+        // multibyte cases under-reported similarity (0.5 and ~0.154).
+        //
+        // "café"/"cafë": shared bigrams (c,a),(a,f) -> 2 * 2 / ((4-1)+(4-1))
+        assert_delta!(0.66667, sorensen_dice("café", "cafë"));
+        // Each of these is a 3-byte character; "★●" vs "★●★" shares bigram
+        // (★,●) -> 2 * 1 / ((2-1)+(3-1))
+        assert_delta!(0.66667, sorensen_dice("★●", "★●★"));
+        // Non-ASCII score must match its ASCII-shaped analogue.
+        assert_delta!(sorensen_dice("xy", "xyx"), sorensen_dice("★●", "★●★"));
     }
 }
