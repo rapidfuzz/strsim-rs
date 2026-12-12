@@ -93,3 +93,28 @@ fn bench_sorensen_dice(bencher: &mut Bencher) {
         strsim::sorensen_dice(a, b);
     })
 }
+
+#[bench]
+fn bench_sorensen_dice_unicode(bencher: &mut Bencher) {
+    let a = "Философ Фридрих Ницше написал книгу";
+    let b = "Философ Жан-Поль Сартр написал роман";
+    bencher.iter(|| {
+        test::black_box(strsim::sorensen_dice(
+            test::black_box(a),
+            test::black_box(b),
+        ));
+    })
+}
+
+#[bench]
+fn bench_damerau_levenshtein_unicode(bencher: &mut Bencher) {
+    // chars outside of the extended ASCII range use the hashmap instead of the lookup table
+    let a = "Философ Фридрих Ницше написал книгу";
+    let b = "Философ Жан-Поль Сартр написал роман";
+    bencher.iter(|| {
+        test::black_box(strsim::damerau_levenshtein(
+            test::black_box(a),
+            test::black_box(b),
+        ));
+    })
+}

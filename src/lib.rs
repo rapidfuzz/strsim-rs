@@ -422,7 +422,7 @@ impl Default for RowId {
 
 #[derive(Default, Clone)]
 struct GrowingHashmapMapElemChar<ValueType> {
-    key: u32,
+    key: u64,
     value: ValueType,
 }
 
@@ -458,13 +458,13 @@ impl<ValueType> GrowingHashmapChar<ValueType>
 where
     ValueType: Default + Clone + Eq + Copy,
 {
-    fn get(&self, key: u32) -> ValueType {
+    fn get(&self, key: u64) -> ValueType {
         self.map
             .as_ref()
             .map_or_else(|| Default::default(), |map| map[self.lookup(key)].value)
     }
 
-    fn get_mut(&mut self, key: u32) -> &mut ValueType {
+    fn get_mut(&mut self, key: u64) -> &mut ValueType {
         if self.map.is_none() {
             self.allocate();
         }
@@ -502,8 +502,10 @@ where
 
     /// lookup key inside the hashmap using a similar collision resolution
     /// strategy to `CPython` and `Ruby`
-    fn lookup(&self, key: u32) -> usize {
-        let hash = key;
+    fn lookup(&self, key: u64) -> usize {
+        // fold the upper half into the hash, so that keys that only differ
+        // in their upper 32 bits (e.g. bigrams) do not all collide
+        let hash = key ^ (key >> 32).wrapping_mul(0x9E37_79B1);
         let mut i = hash as usize & self.mask as usize;
 
         let map = self
@@ -575,7 +577,7 @@ where
             let val_u8 = u8::try_from(value).expect("we check the bounds above");
             self.extended_ascii[usize::from(val_u8)]
         } else {
-            self.map.get(value)
+            self.map.get(u64::from(value))
         }
     }
 
@@ -585,7 +587,7 @@ where
             let val_u8 = u8::try_from(value).expect("we check the bounds above");
             &mut self.extended_ascii[usize::from(val_u8)]
         } else {
-            self.map.get_mut(value)
+            self.map.get_mut(u64::from(value))
         }
     }
 }
@@ -697,11 +699,6 @@ pub fn normalized_damerau_levenshtein(a: &str, b: &str) -> f64 {
     1.0 - (dist as f64) / (max(len1, len2) as f64)
 }
 
-/// Returns an Iterator of char tuples.
-fn bigrams(s: &str) -> impl Iterator<Item = (char, char)> + '_ {
-    s.chars().zip(s.chars().skip(1))
-}
-
 /// Calculates a Sørensen-Dice similarity distance using bigrams.
 /// See <https://en.wikipedia.org/wiki/S%C3%B8rensen%E2%80%93Dice_coefficient>.
 ///
@@ -718,35 +715,55 @@ pub fn sorensen_dice(a: &str, b: &str) -> f64 {
     // implementation guided by
     // https://github.com/aceakash/string-similarity/blob/f83ba3cd7bae874c20c429774e911ae8cff8bced/src/index.js#L6
 
-    let a: String = a.chars().filter(|&x| !char::is_whitespace(x)).collect();
-    let b: String = b.chars().filter(|&x| !char::is_whitespace(x)).collect();
+    let mut len1 = 0_usize;
+    let mut len2 = 0_usize;
 
-    if a == b {
-        return 1.0;
+    // The hashmap uses `0` as the marker for an empty cell, so a value of `0`
+    // would delete the entry and break the probing of other keys. Therefore the
+    // stored value is `count + 1`, which is never `0` for an existing bigram.
+    let mut a_bigrams = GrowingHashmapChar::<usize>::default();
+
+    let mut a_no_space = a.chars().filter(|&x| !char::is_whitespace(x)).peekable();
+    while let Some(one) = a_no_space.next() {
+        if let Some(&two) = a_no_space.peek() {
+            let count = a_bigrams.get_mut(bigram_key(one, two));
+            *count = if *count == 0 { 2 } else { *count + 1 };
+        }
+        len1 += 1;
     }
 
-    if a.len() < 2 || b.len() < 2 {
-        return 0.0;
-    }
-
-    let mut a_bigrams: HashMap<(char, char), usize> = HashMap::new();
-
-    for bigram in bigrams(&a) {
-        *a_bigrams.entry(bigram).or_insert(0) += 1;
+    if len1 < 2 {
+        // compare without whitespace, since whitespace is ignored everywhere else
+        return f64::from(u8::from(
+            a.chars()
+                .filter(|&x| !char::is_whitespace(x))
+                .eq(b.chars().filter(|&x| !char::is_whitespace(x))),
+        ));
     }
 
     let mut intersection_size = 0_usize;
 
-    for bigram in bigrams(&b) {
-        a_bigrams.entry(bigram).and_modify(|bi| {
-            if *bi > 0 {
-                *bi -= 1;
+    let mut b_no_space = b.chars().filter(|&x| !char::is_whitespace(x)).peekable();
+    while let Some(one) = b_no_space.next() {
+        if let Some(&two) = b_no_space.peek() {
+            let key = bigram_key(one, two);
+            if a_bigrams.get(key) > 1 {
+                *a_bigrams.get_mut(key) -= 1;
                 intersection_size += 1;
             }
-        });
+        }
+        len2 += 1;
     }
 
-    (2 * intersection_size) as f64 / (a.len() + b.len() - 2) as f64
+    if len2 < 2 {
+        return 0.0;
+    }
+
+    (2 * intersection_size) as f64 / (len1 + len2 - 2) as f64
+}
+
+fn bigram_key(a: char, b: char) -> u64 {
+    (u64::from(a as u32) << 32) | u64::from(b as u32)
 }
 
 #[cfg(test)]
@@ -766,17 +783,6 @@ mod tests {
                 );
             }
         };
-    }
-
-    #[test]
-    fn bigrams_iterator() {
-        let mut bi = bigrams("abcde");
-
-        assert_eq!(Some(('a', 'b')), bi.next());
-        assert_eq!(Some(('b', 'c')), bi.next());
-        assert_eq!(Some(('c', 'd')), bi.next());
-        assert_eq!(Some(('d', 'e')), bi.next());
-        assert_eq!(None, bi.next());
     }
 
     fn assert_hamming_dist(dist: usize, str1: &str, str2: &str) {
@@ -1263,6 +1269,12 @@ mod tests {
         assert_delta!(1.0, sorensen_dice("france", "france"));
         assert_delta!(0.2, sorensen_dice("fRaNce", "france"));
         assert_delta!(0.8, sorensen_dice("healed", "sealed"));
+        // whitespace is ignored, even when only one char is left
+        assert_delta!(1.0, sorensen_dice("", " "));
+        assert_delta!(1.0, sorensen_dice("a", "a "));
+        assert_delta!(0.0, sorensen_dice("a", "b "));
+        // the score is based on the number of chars, not bytes
+        assert_delta!(0.5, sorensen_dice("c𝄞", "ac𝄞é"));
         assert_delta!(
             0.78788,
             sorensen_dice("web applications", "applications of the web")
