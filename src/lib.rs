@@ -365,12 +365,12 @@ where
     let max_distance = a_len + b_len;
     distances[0] = max_distance;
 
-    for i in 0..(a_len + 1) {
+    for i in 0..=a_len {
         distances[flat_index(i + 1, 0, width)] = max_distance;
         distances[flat_index(i + 1, 1, width)] = i;
     }
 
-    for j in 0..(b_len + 1) {
+    for j in 0..=b_len {
         distances[flat_index(0, j + 1, width)] = max_distance;
         distances[flat_index(1, j + 1, width)] = j;
     }
@@ -1334,7 +1334,7 @@ mod tests {
         let mut map: GrowingHashmapChar<u32> = GrowingHashmapChar::<u32>::default();
         map.allocate();
         assert_eq!(map.mask, 7);
-        
+
         map.grow(8);
         assert_eq!(map.mask, 15);
     }
@@ -1342,11 +1342,11 @@ mod tests {
     #[test]
     fn growinghashmapchar_get_mut() {
         let mut map: GrowingHashmapChar<u32> = GrowingHashmapChar::<u32>::default();
-        for i in 0..10 {
-            *map.get_mut(10 - i) = (10 - i) * 10;
+        for i in 0..10_u32 {
+            *map.get_mut(u64::from(10 - i)) = (10 - i) * 10;
         }
-        for i in 0..10 {
-            assert_eq!(map.get(i), i * 10);
+        for i in 0..10_u32 {
+            assert_eq!(map.get(u64::from(i)), i * 10);
         }
         assert_eq!(map.mask, 15);
     }
