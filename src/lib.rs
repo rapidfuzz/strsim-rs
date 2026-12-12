@@ -242,12 +242,12 @@ where
         result = i + 1;
         let mut distance_b = i;
 
-        for (j, b_elem) in b.into_iter().enumerate() {
+        for (b_elem, cache_elem) in b.into_iter().zip(cache.iter_mut()) {
             let cost = usize::from(a_elem != b_elem);
             let distance_a = distance_b + cost;
-            distance_b = cache[j];
+            distance_b = *cache_elem;
             result = min(result + 1, min(distance_a, distance_b + 1));
-            cache[j] = result;
+            *cache_elem = result;
         }
     }
 
