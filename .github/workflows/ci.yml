@@ -11,7 +11,7 @@ jobs:
     strategy:
       matrix:
         os: ["macos-latest", "ubuntu-latest", "windows-latest"]
-        rust: ["1.56", "beta", "stable"]
+        rust: ["1.89", "beta", "stable"]
 
     runs-on: ${{ matrix.os }}
 
@@ -25,6 +25,9 @@ jobs:
         run: cargo build --verbose
       - name: Test the code
         run: cargo test --verbose
+      - name: Compare optimized outputs with strsim
+        if: matrix.rust == 'stable'
+        run: cargo test --release --test compatibility
   check-formatting:
     runs-on: ubuntu-latest
     steps:

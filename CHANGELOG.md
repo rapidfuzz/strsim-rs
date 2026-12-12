@@ -2,7 +2,15 @@
 
 This project attempts to adhere to [Semantic Versioning](http://semver.org).
 
-## [Unreleased]
+## strsimd 0.11.0
+
+- Fork `strsim` 0.11.1 as `strsimd`. The minimum Rust version is 1.89.
+- Accelerate Levenshtein distance with SIMD and Myers' bit-vector algorithm.
+- Use SIMD for Hamming, Jaro, Jaro-Winkler, optimal string alignment,
+  Damerau-Levenshtein and Sørensen-Dice.
+- Compare both implementations with Divan on stable Rust.
+
+## Upstream history
 
 ## [0.11.1] - (2024-04-03)
 
@@ -203,7 +211,6 @@ vector of results (thanks @ovarene)
 
 - Implement Hamming, Jaro, Jaro-Winkler, and Levenshtein
 
-[Unreleased]: https://github.com/rapidfuzz/strsim-rs/compare/0.11.1...HEAD
 [0.11.1]: https://github.com/rapidfuzz/strsim-rs/compare/0.11.0...0.11.1
 [0.11.0]: https://github.com/rapidfuzz/strsim-rs/compare/0.10.0...0.11.0
 [0.10.0]: https://github.com/rapidfuzz/strsim-rs/compare/0.9.3...0.10.0

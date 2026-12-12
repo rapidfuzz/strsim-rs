@@ -1,18 +1,30 @@
 [package]
-name = "strsim"
-version = "0.11.1"
+name = "strsimd"
+version = "0.11.0"
 authors = ["Danny Guo <danny@dannyguo.com>", "maxbachmann <oss@maxbachmann.de>"]
 description = """
-Implementations of string similarity metrics. Includes Hamming, Levenshtein,
-OSA, Damerau-Levenshtein, Jaro, Jaro-Winkler, and Sørensen-Dice.
+SIMD-accelerated string similarity metrics and edit distances.
 """
 edition = "2021"
 license = "MIT"
-rust-version = "1.56"
+rust-version = "1.89"
 readme = "README.md"
 keywords = ["string", "similarity", "Hamming", "Levenshtein", "Jaro"]
-homepage = "https://github.com/rapidfuzz/strsim-rs"
-repository = "https://github.com/rapidfuzz/strsim-rs"
-documentation = "https://docs.rs/strsim/"
+repository = "https://github.com/robjtede/strsim-rs"
 exclude = ["/.github", "/dev"]
 categories = ["text-processing"]
+
+[dependencies]
+fearless_simd = "1.3"
+
+[dev-dependencies]
+divan = "0.1.21"
+strsim = "=0.11.1"
+
+[[bench]]
+name = "levenshtein"
+harness = false
+
+[[bench]]
+name = "benches"
+harness = false

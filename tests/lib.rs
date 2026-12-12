@@ -1,6 +1,6 @@
-extern crate strsim;
+extern crate strsimd;
 
-use strsim::{
+use strsimd::{
     damerau_levenshtein, hamming, jaro, jaro_winkler, levenshtein, normalized_damerau_levenshtein,
     normalized_levenshtein, osa_distance,
 };
@@ -68,4 +68,29 @@ fn jaro_works() {
 #[test]
 fn jaro_winkler_works() {
     assert_delta!(0.866, jaro_winkler("cheeseburger", "cheese fries"), 0.001);
+}
+
+#[test]
+fn swaps_across_blocks() {
+    for (ch, width) in [('x', 64), ('🦀', 16)] {
+        let middle = ch.to_string().repeat(width - 2);
+        let a = format!("a{middle}bcd");
+        let b = format!("z{middle}cbe");
+
+        assert_eq!(osa_distance(&a, &b), 3);
+        assert_eq!(levenshtein(&a, &b), 4);
+    }
+}
+
+#[test]
+fn shared_bytes_inside_utf8_characters() {
+    let pad = "x".repeat(15);
+    // The first pair shares a leading byte. The second shares a trailing byte.
+    let a = format!("{pad}éaé{pad}");
+    let b = format!("{pad}èbĩ{pad}");
+
+    assert_eq!(levenshtein(&a, &b), 3);
+    assert_eq!(osa_distance(&a, &b), 3);
+    assert_eq!(damerau_levenshtein(&a, &b), 3);
+    assert_eq!(normalized_damerau_levenshtein(&a, &b), 1.0 - 3.0 / 33.0);
 }

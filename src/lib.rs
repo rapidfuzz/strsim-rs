@@ -29,6 +29,8 @@ use std::hash::Hash;
 use std::mem;
 use std::str::Chars;
 
+mod simd;
+
 #[derive(Debug, PartialEq)]
 pub enum StrSimError {
     DifferentLengthArgs,
@@ -75,14 +77,19 @@ where
 /// differ. Returns an error if the strings have different lengths.
 ///
 /// ```
-/// use strsim::{hamming, StrSimError::DifferentLengthArgs};
+/// use strsimd::{hamming, StrSimError::DifferentLengthArgs};
 ///
 /// assert_eq!(Ok(3), hamming("hamming", "hammers"));
 ///
 /// assert_eq!(Err(DifferentLengthArgs), hamming("hamming", "ham"));
 /// ```
+#[inline]
 pub fn hamming(a: &str, b: &str) -> HammingResult {
-    generic_hamming(a.chars(), b.chars())
+    if a.len() != b.len() || !a.is_ascii() || !b.is_ascii() {
+        return generic_hamming(a.chars(), b.chars());
+    }
+
+    Ok(simd::hamming(a.as_bytes(), b.as_bytes()))
 }
 
 /// Calculates the Jaro similarity between two sequences. The returned value
@@ -147,7 +154,12 @@ where
             }
         }
     }
-    transpositions /= 2;
+
+    jaro_score(a_len, b_len, matches, transpositions)
+}
+
+fn jaro_score(a_len: usize, b_len: usize, matches: usize, mismatches: usize) -> f64 {
+    let transpositions = mismatches / 2;
 
     if matches == 0 {
         0.0
@@ -174,13 +186,13 @@ impl<'b> IntoIterator for &StringWrapper<'b> {
 /// is between 0.0 and 1.0 (higher value means more similar).
 ///
 /// ```
-/// use strsim::jaro;
+/// use strsimd::jaro;
 ///
 /// assert!((0.392 - jaro("Friedrich Nietzsche", "Jean-Paul Sartre")).abs() <
 ///         0.001);
 /// ```
 pub fn jaro(a: &str, b: &str) -> f64 {
-    generic_jaro(&StringWrapper(a), &StringWrapper(b))
+    simd::jaro(a, b)
 }
 
 /// Like Jaro but gives a boost to sequences that have a common prefix.
@@ -190,8 +202,13 @@ where
     &'b Iter2: IntoIterator<Item = Elem2>,
     Elem1: PartialEq<Elem2>,
 {
-    let sim = generic_jaro(a, b);
+    winkler(generic_jaro(a, b), a, b)
+}
 
+fn winkler<A: IntoIterator, B: IntoIterator>(sim: f64, a: A, b: B) -> f64
+where
+    A::Item: PartialEq<B::Item>,
+{
     if sim > 0.7 {
         let prefix_length = a
             .into_iter()
@@ -209,20 +226,20 @@ where
 /// Like Jaro but gives a boost to strings that have a common prefix.
 ///
 /// ```
-/// use strsim::jaro_winkler;
+/// use strsimd::jaro_winkler;
 ///
 /// assert!((0.866 - jaro_winkler("cheeseburger", "cheese fries")).abs() <
 ///         0.001);
 /// ```
 pub fn jaro_winkler(a: &str, b: &str) -> f64 {
-    generic_jaro_winkler(&StringWrapper(a), &StringWrapper(b))
+    winkler(jaro(a, b), a.chars(), b.chars())
 }
 
 /// Calculates the minimum number of insertions, deletions, and substitutions
 /// required to change one sequence into the other.
 ///
 /// ```
-/// use strsim::generic_levenshtein;
+/// use strsimd::generic_levenshtein;
 ///
 /// assert_eq!(3, generic_levenshtein(&[1,2,3], &[1,2,3,4,5,6]));
 /// ```
@@ -257,20 +274,23 @@ where
 /// Calculates the minimum number of insertions, deletions, and substitutions
 /// required to change one string into the other.
 ///
+/// Each Unicode scalar value counts as one character. This function uses SIMD
+/// automatically on supported processors.
+///
 /// ```
-/// use strsim::levenshtein;
+/// use strsimd::levenshtein;
 ///
 /// assert_eq!(3, levenshtein("kitten", "sitting"));
 /// ```
 pub fn levenshtein(a: &str, b: &str) -> usize {
-    generic_levenshtein(&StringWrapper(a), &StringWrapper(b))
+    simd::edit_distance::<false>(a, b)
 }
 
 /// Calculates a normalized score of the Levenshtein algorithm between 0.0 and
 /// 1.0 (inclusive), where 1.0 means the strings are the same.
 ///
 /// ```
-/// use strsim::normalized_levenshtein;
+/// use strsimd::normalized_levenshtein;
 ///
 /// assert!((normalized_levenshtein("kitten", "sitting") - 0.57142).abs() < 0.00001);
 /// assert!((normalized_levenshtein("", "") - 1.0).abs() < 0.00001);
@@ -289,47 +309,12 @@ pub fn normalized_levenshtein(a: &str, b: &str) -> f64 {
 /// only be edited once.
 ///
 /// ```
-/// use strsim::osa_distance;
+/// use strsimd::osa_distance;
 ///
 /// assert_eq!(3, osa_distance("ab", "bca"));
 /// ```
 pub fn osa_distance(a: &str, b: &str) -> usize {
-    let b_len = b.chars().count();
-    // 0..=b_len behaves like 0..b_len.saturating_add(1) which could be a different size
-    // this leads to significantly worse code gen when swapping the vectors below
-    let mut prev_two_distances: Vec<usize> = (0..b_len + 1).collect();
-    let mut prev_distances: Vec<usize> = (0..b_len + 1).collect();
-    let mut curr_distances: Vec<usize> = vec![0; b_len + 1];
-
-    let mut prev_a_char = char::MAX;
-    let mut prev_b_char = char::MAX;
-
-    for (i, a_char) in a.chars().enumerate() {
-        curr_distances[0] = i + 1;
-
-        for (j, b_char) in b.chars().enumerate() {
-            let cost = usize::from(a_char != b_char);
-            curr_distances[j + 1] = min(
-                curr_distances[j] + 1,
-                min(prev_distances[j + 1] + 1, prev_distances[j] + cost),
-            );
-            if i > 0 && j > 0 && a_char != b_char && a_char == prev_b_char && b_char == prev_a_char
-            {
-                curr_distances[j + 1] = min(curr_distances[j + 1], prev_two_distances[j - 1] + 1);
-            }
-
-            prev_b_char = b_char;
-        }
-
-        mem::swap(&mut prev_two_distances, &mut prev_distances);
-        mem::swap(&mut prev_distances, &mut curr_distances);
-        prev_a_char = a_char;
-    }
-
-    // access prev_distances instead of curr_distances since we swapped
-    // them above. In case a is empty this would still contain the correct value
-    // from initializing the last element to b_len
-    prev_distances[b_len]
+    simd::edit_distance::<true>(a, b)
 }
 
 /* Returns the final index for a value in a single vector that represents a fixed
@@ -342,7 +327,7 @@ fn flat_index(i: usize, j: usize, width: usize) -> usize {
 /// number of times, and the triangle inequality holds.
 ///
 /// ```
-/// use strsim::generic_damerau_levenshtein;
+/// use strsimd::generic_damerau_levenshtein;
 ///
 /// assert_eq!(2, generic_damerau_levenshtein(&[1,2], &[2,3,1]));
 /// ```
@@ -666,11 +651,25 @@ where
 /// number of times, and the triangle inequality holds.
 ///
 /// ```
-/// use strsim::damerau_levenshtein;
+/// use strsimd::damerau_levenshtein;
 ///
 /// assert_eq!(2, damerau_levenshtein("ab", "bca"));
 /// ```
 pub fn damerau_levenshtein(a: &str, b: &str) -> usize {
+    let (a, b) = simd::trim_common(a, b);
+    if a.is_empty() || b.is_empty() {
+        return a.chars().count() + b.chars().count();
+    }
+
+    if a.is_ascii() && b.is_ascii() {
+        return damerau_levenshtein_impl(
+            a.bytes().map(char::from),
+            a.len(),
+            b.bytes().map(char::from),
+            b.len(),
+        );
+    }
+
     damerau_levenshtein_impl(a.chars(), a.chars().count(), b.chars(), b.chars().count())
 }
 
@@ -678,7 +677,7 @@ pub fn damerau_levenshtein(a: &str, b: &str) -> usize {
 /// 0.0 and 1.0 (inclusive), where 1.0 means the strings are the same.
 ///
 /// ```
-/// use strsim::normalized_damerau_levenshtein;
+/// use strsimd::normalized_damerau_levenshtein;
 ///
 /// assert!((normalized_damerau_levenshtein("levenshtein", "löwenbräu") - 0.27272).abs() < 0.00001);
 /// assert!((normalized_damerau_levenshtein("", "") - 1.0).abs() < 0.00001);
@@ -693,7 +692,7 @@ pub fn normalized_damerau_levenshtein(a: &str, b: &str) -> f64 {
 
     let len1 = a.chars().count();
     let len2 = b.chars().count();
-    let dist = damerau_levenshtein_impl(a.chars(), len1, b.chars(), len2);
+    let dist = damerau_levenshtein(a, b);
     1.0 - (dist as f64) / (max(len1, len2) as f64)
 }
 
@@ -706,7 +705,7 @@ fn bigrams(s: &str) -> impl Iterator<Item = (char, char)> + '_ {
 /// See <https://en.wikipedia.org/wiki/S%C3%B8rensen%E2%80%93Dice_coefficient>.
 ///
 /// ```
-/// use strsim::sorensen_dice;
+/// use strsimd::sorensen_dice;
 ///
 /// assert_eq!(1.0, sorensen_dice("", ""));
 /// assert_eq!(0.0, sorensen_dice("", "a"));
@@ -729,15 +728,22 @@ pub fn sorensen_dice(a: &str, b: &str) -> f64 {
         return 0.0;
     }
 
+    let intersection =
+        simd::bigram_intersection(&a, &b).unwrap_or_else(|| bigram_intersection(&a, &b));
+
+    (2 * intersection) as f64 / (a.len() + b.len() - 2) as f64
+}
+
+fn bigram_intersection(a: &str, b: &str) -> usize {
     let mut a_bigrams: HashMap<(char, char), usize> = HashMap::new();
 
-    for bigram in bigrams(&a) {
+    for bigram in bigrams(a) {
         *a_bigrams.entry(bigram).or_insert(0) += 1;
     }
 
     let mut intersection_size = 0_usize;
 
-    for bigram in bigrams(&b) {
+    for bigram in bigrams(b) {
         a_bigrams.entry(bigram).and_modify(|bi| {
             if *bi > 0 {
                 *bi -= 1;
@@ -746,7 +752,7 @@ pub fn sorensen_dice(a: &str, b: &str) -> f64 {
         });
     }
 
-    (2 * intersection_size) as f64 / (a.len() + b.len() - 2) as f64
+    intersection_size
 }
 
 #[cfg(test)]
@@ -1006,6 +1012,27 @@ mod tests {
     fn levenshtein_diff_multibyte() {
         assert_eq!(3, levenshtein("öঙ香", "abc"));
         assert_eq!(3, levenshtein("abc", "öঙ香"));
+    }
+
+    #[test]
+    fn levenshtein_block_boundaries() {
+        for alphabet in ["a\0bcde", "é\0ঙ香🦀a"] {
+            let chars = alphabet.chars().collect::<Vec<_>>();
+
+            for len in [1, 15, 16, 17, 63, 64, 65, 127, 128, 129] {
+                let a = alphabet.chars().cycle().take(len).collect::<String>();
+
+                for other_len in [1, 16, 63, 64, 65, 130] {
+                    let b = (0..other_len)
+                        .map(|i| chars[(i * 5 + i / 7 + 1) % chars.len()])
+                        .collect::<String>();
+
+                    let expected = generic_levenshtein(&StringWrapper(&a), &StringWrapper(&b));
+                    assert_eq!(levenshtein(&a, &b), expected);
+                    assert_eq!(levenshtein(&b, &a), expected);
+                }
+            }
+        }
     }
 
     #[test]

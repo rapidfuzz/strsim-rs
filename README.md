@@ -1,11 +1,13 @@
-# strsim-rs
+# strsimd
 
-[![Crates.io](https://img.shields.io/crates/v/strsim.svg)](https://crates.io/crates/strsim)
-[![Crates.io](https://img.shields.io/crates/l/strsim.svg?maxAge=2592000)](https://github.com/rapidfuzz/strsim-rs/blob/main/LICENSE)
-[![CI status](https://github.com/rapidfuzz/strsim-rs/workflows/CI/badge.svg)](https://github.com/rapidfuzz/strsim-rs/actions?query=branch%3Amain)
 [![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 
-[Rust](https://www.rust-lang.org) implementations of [string similarity metrics]:
+`strsimd` is a fork of [strsim](https://github.com/rapidfuzz/strsim-rs).
+It uses [fearless_simd](https://github.com/linebender/fearless_simd) to select
+SIMD instructions automatically on supported processors.
+
+The crate provides these [string similarity metrics] in Rust.
+
   - [Hamming]
   - [Levenshtein] - distance & normalized
   - [Optimal string alignment]
@@ -18,26 +20,37 @@ an exact match.
 
 There are also generic versions of the functions for non-string inputs.
 
+## SIMD coverage
+
+| Metric | SIMD operation |
+| --- | --- |
+| Hamming | Count different bytes in equal-length ASCII strings. Use character iteration for other inputs. |
+| Levenshtein and optimal string alignment | Compare up to 64 ASCII characters or 16 Unicode scalar values per block and update the distance with bit operations. |
+| Jaro and Jaro-Winkler | Search blocks for the first unused match in each character's window. |
+| Damerau-Levenshtein | Skip common prefixes and suffixes. The unrestricted edit calculation is scalar. |
+| Sørensen-Dice | Match pairs of adjacent characters in short strings. Use a hash table for long inputs. |
+
+The normalized functions use the same distance calculations. Generic functions
+keep their scalar implementations for arbitrary element types.
+
 ## Installation
 
-`strsim` is available on [crates.io](https://crates.io/crates/strsim). Add it to
-your project:
+Use Rust 1.89 or later. To use a local checkout, run this command in your project.
 
 ```sh
-cargo add strsim
+cargo add --path /path/to/strsimd
 ```
 
 ## Usage
 
-Go to [Docs.rs](https://docs.rs/strsim/) for the full documentation. You can
-also clone the repo, and run `$ cargo doc --open`.
+Run `cargo doc --open` in the checkout to read the API documentation.
 
 ### Examples
 
 ```rust
-extern crate strsim;
+extern crate strsimd;
 
-use strsim::{hamming, levenshtein, normalized_levenshtein, osa_distance,
+use strsimd::{hamming, levenshtein, normalized_levenshtein, osa_distance,
              damerau_levenshtein, normalized_damerau_levenshtein, jaro,
              jaro_winkler, sorensen_dice};
 
@@ -72,9 +85,9 @@ fn main() {
 Using the generic versions of the functions:
 
 ```rust
-extern crate strsim;
+extern crate strsimd;
 
-use strsim::generic_levenshtein;
+use strsimd::generic_levenshtein;
 
 fn main() {
     assert_eq!(2, generic_levenshtein(&[1, 2, 3], &[0, 2, 5]));
@@ -86,11 +99,18 @@ fn main() {
 If you don't want to install Rust itself, you can run `$ ./dev` for a
 development CLI if you have [Docker] installed.
 
-Benchmarks require a Nightly toolchain. Run `$ cargo +nightly bench`.
+Run `cargo test --release --test compatibility` to compare all public metrics
+with `strsim` 0.11.1. The tests compare floating-point results bit for bit.
+Debug builds run a smaller set of input pairs.
+
+Run `cargo bench --bench levenshtein` to compare `strsimd` with `strsim` 0.11.1
+using Divan. Input preparation takes place outside the timed section.
+Run `cargo bench --bench benches` to compare the other metrics on short strings,
+ASCII, Unicode and strings with common prefixes and suffixes.
 
 ## License
 
-[MIT](https://github.com/rapidfuzz/strsim-rs/blob/main/LICENSE)
+[MIT](LICENSE)
 
 [string similarity metrics]:http://en.wikipedia.org/wiki/String_metric
 [Damerau-Levenshtein]:http://en.wikipedia.org/wiki/Damerau%E2%80%93Levenshtein_distance

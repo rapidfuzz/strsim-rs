@@ -1,95 +1,67 @@
-//! Benchmarks for strsim.
+//! Compare the string metrics with the original implementations.
 
-#![feature(test)]
+use divan::{black_box, Bencher};
 
-extern crate strsim;
-extern crate test;
-use self::test::Bencher;
-
-#[bench]
-fn bench_hamming(bencher: &mut Bencher) {
-    let a = "ACAAGATGCCATTGTCCCCCGGCCTCCTGCTGCTGCTGCTCTCCGGGG";
-    let b = "CCTGGAGGGTGGCCCCACCGGCCGAGACAGCGAGCATATGCAGGAAGC";
-    bencher.iter(|| {
-        strsim::hamming(a, b).unwrap();
-    })
+fn main() {
+    divan::main();
 }
 
-#[bench]
-fn bench_jaro(bencher: &mut Bencher) {
-    let a = "Philosopher Friedrich Nietzsche";
-    let b = "Philosopher Jean-Paul Sartre";
-    bencher.iter(|| {
-        strsim::jaro(a, b);
-    })
+#[derive(Clone, Copy, Debug)]
+enum Case {
+    Short,
+    Ascii,
+    Unicode,
+    SharedEnds,
 }
 
-#[bench]
-fn bench_jaro_winkler(bencher: &mut Bencher) {
-    let a = "Philosopher Friedrich Nietzsche";
-    let b = "Philosopher Jean-Paul Sartre";
-    bencher.iter(|| {
-        strsim::jaro_winkler(a, b);
-    })
+impl Case {
+    fn inputs(self) -> (String, String) {
+        match self {
+            Self::Short => ("martha".into(), "marhta".into()),
+            Self::Ascii => ("ACGTAGCT".repeat(32), "GCTACGTA".repeat(32)),
+            Self::Unicode => ("öঙ香🦀".repeat(32), "香é🦀ঙ".repeat(32)),
+            Self::SharedEnds => {
+                let end = "the quick brown ".repeat(8);
+                (format!("{end}martha{end}"), format!("{end}marhta{end}"))
+            }
+        }
+    }
 }
 
-#[bench]
-fn bench_levenshtein(bencher: &mut Bencher) {
-    let a = "Philosopher Friedrich Nietzsche";
-    let b = "Philosopher Jean-Paul Sartre";
-    bencher.iter(|| {
-        strsim::levenshtein(a, b);
-    })
+macro_rules! compare {
+    ($metric:ident) => {
+        mod $metric {
+            use super::*;
+
+            const CASES: &[Case] = &[Case::Short, Case::Ascii, Case::Unicode, Case::SharedEnds];
+
+            #[divan::bench(args = CASES)]
+            fn strsim(bencher: Bencher, case: Case) {
+                let (a, b) = case.inputs();
+
+                bencher.bench(|| strsim::$metric(black_box(&a), black_box(&b)));
+            }
+
+            #[divan::bench(args = CASES)]
+            fn strsimd(bencher: Bencher, case: Case) {
+                let (a, b) = case.inputs();
+
+                bencher.bench(|| strsimd::$metric(black_box(&a), black_box(&b)));
+            }
+        }
+    };
 }
 
-#[bench]
-fn bench_levenshtein_on_u8(bencher: &mut Bencher) {
-    bencher.iter(|| {
-        strsim::generic_levenshtein(&vec![0u8; 30], &vec![7u8; 31]);
-    })
-}
+compare!(hamming);
+compare!(jaro);
+compare!(jaro_winkler);
+compare!(normalized_levenshtein);
+compare!(osa_distance);
+compare!(damerau_levenshtein);
+compare!(normalized_damerau_levenshtein);
+compare!(sorensen_dice);
 
-#[bench]
-fn bench_normalized_levenshtein(bencher: &mut Bencher) {
-    let a = "Philosopher Friedrich Nietzsche";
-    let b = "Philosopher Jean-Paul Sartre";
-    bencher.iter(|| {
-        strsim::normalized_levenshtein(a, b);
-    })
-}
-
-#[bench]
-fn bench_osa_distance(bencher: &mut Bencher) {
-    let a = "Philosopher Friedrich Nietzsche";
-    let b = "Philosopher Jean-Paul Sartre";
-    bencher.iter(|| {
-        strsim::osa_distance(a, b);
-    })
-}
-
-#[bench]
-fn bench_damerau_levenshtein(bencher: &mut Bencher) {
-    let a = "Philosopher Friedrich Nietzsche";
-    let b = "Philosopher Jean-Paul Sartre";
-    bencher.iter(|| {
-        strsim::damerau_levenshtein(a, b);
-    })
-}
-
-#[bench]
-fn bench_normalized_damerau_levenshtein(bencher: &mut Bencher) {
-    let a = "Philosopher Friedrich Nietzsche";
-    let b = "Philosopher Jean-Paul Sartre";
-    bencher.iter(|| {
-        strsim::normalized_damerau_levenshtein(a, b);
-    })
-}
-
-#[bench]
-fn bench_sorensen_dice(bencher: &mut Bencher) {
-    let a = "Philosopher Friedrich Nietzsche";
-    let b = "Philosopher Jean-Paul Sartre";
-    bencher.iter(|| {
-        strsim::sorensen_dice(a, b);
-    })
+#[divan::bench]
+fn levenshtein_on_u8() -> usize {
+    strsimd::generic_levenshtein(black_box(&[0u8; 30]), black_box(&[7u8; 31]))
 }
