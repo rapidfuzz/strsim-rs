@@ -254,6 +254,33 @@ where
     result
 }
 
+/// Strips any common prefix and suffix from two strings.
+fn strip_common_affixes<'a, 'b>(a: &'a str, b: &'b str) -> (&'a str, &'b str) {
+    if a == b {
+        return ("", "");
+    }
+
+    let prefix_len: usize = a
+        .chars()
+        .zip(b.chars())
+        .take_while(|(ca, cb)| ca == cb)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+
+    let a = &a[prefix_len..];
+    let b = &b[prefix_len..];
+
+    let suffix_len: usize = a
+        .chars()
+        .rev()
+        .zip(b.chars().rev())
+        .take_while(|(ca, cb)| ca == cb)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+
+    (&a[..a.len() - suffix_len], &b[..b.len() - suffix_len])
+}
+
 /// Calculates the minimum number of insertions, deletions, and substitutions
 /// required to change one string into the other.
 ///
@@ -263,6 +290,16 @@ where
 /// assert_eq!(3, levenshtein("kitten", "sitting"));
 /// ```
 pub fn levenshtein(a: &str, b: &str) -> usize {
+    let (a, b) = strip_common_affixes(a, b);
+
+    if a.is_empty() {
+        return b.chars().count();
+    }
+
+    if b.is_empty() {
+        return a.chars().count();
+    }
+
     generic_levenshtein(&StringWrapper(a), &StringWrapper(b))
 }
 
@@ -279,9 +316,10 @@ pub fn levenshtein(a: &str, b: &str) -> usize {
 /// assert!((normalized_levenshtein("string", "string") - 1.0).abs() < 0.00001);
 /// ```
 pub fn normalized_levenshtein(a: &str, b: &str) -> f64 {
-    if a.is_empty() && b.is_empty() {
+    if a == b {
         return 1.0;
     }
+
     1.0 - (levenshtein(a, b) as f64) / (a.chars().count().max(b.chars().count()) as f64)
 }
 
@@ -294,6 +332,16 @@ pub fn normalized_levenshtein(a: &str, b: &str) -> f64 {
 /// assert_eq!(3, osa_distance("ab", "bca"));
 /// ```
 pub fn osa_distance(a: &str, b: &str) -> usize {
+    let (a, b) = strip_common_affixes(a, b);
+
+    if a.is_empty() {
+        return b.chars().count();
+    }
+
+    if b.is_empty() {
+        return a.chars().count();
+    }
+
     let b_len = b.chars().count();
     // 0..=b_len behaves like 0..b_len.saturating_add(1) which could be a different size
     // this leads to significantly worse code gen when swapping the vectors below
@@ -350,6 +398,25 @@ pub fn generic_damerau_levenshtein<Elem>(a_elems: &[Elem], b_elems: &[Elem]) -> 
 where
     Elem: Eq + Hash + Clone,
 {
+    let prefix_len = a_elems
+        .iter()
+        .zip(b_elems.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+
+    let a_elems = &a_elems[prefix_len..];
+    let b_elems = &b_elems[prefix_len..];
+
+    let suffix_len = a_elems
+        .iter()
+        .rev()
+        .zip(b_elems.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+
+    let a_elems = &a_elems[..a_elems.len() - suffix_len];
+    let b_elems = &b_elems[..b_elems.len() - suffix_len];
+
     let a_len = a_elems.len();
     let b_len = b_elems.len();
 
@@ -671,6 +738,16 @@ where
 /// assert_eq!(2, damerau_levenshtein("ab", "bca"));
 /// ```
 pub fn damerau_levenshtein(a: &str, b: &str) -> usize {
+    let (a, b) = strip_common_affixes(a, b);
+
+    if a.is_empty() {
+        return b.chars().count();
+    }
+
+    if b.is_empty() {
+        return a.chars().count();
+    }
+
     damerau_levenshtein_impl(a.chars(), a.chars().count(), b.chars(), b.chars().count())
 }
 
@@ -687,13 +764,13 @@ pub fn damerau_levenshtein(a: &str, b: &str) -> usize {
 /// assert!((normalized_damerau_levenshtein("sunglasses", "sunglasses") - 1.0).abs() < 0.00001);
 /// ```
 pub fn normalized_damerau_levenshtein(a: &str, b: &str) -> f64 {
-    if a.is_empty() && b.is_empty() {
+    if a == b {
         return 1.0;
     }
 
     let len1 = a.chars().count();
     let len2 = b.chars().count();
-    let dist = damerau_levenshtein_impl(a.chars(), len1, b.chars(), len2);
+    let dist = damerau_levenshtein(a, b);
     1.0 - (dist as f64) / (max(len1, len2) as f64)
 }
 
@@ -766,6 +843,21 @@ mod tests {
                 );
             }
         };
+    }
+
+    #[test]
+    fn strip_common_affixes_cases() {
+        assert_eq!(("", ""), strip_common_affixes("", ""));
+        assert_eq!(("", ""), strip_common_affixes("abc", "abc"));
+        assert_eq!(("a", ""), strip_common_affixes("aaa", "aa"));
+        assert_eq!(("", "a"), strip_common_affixes("aa", "aaa"));
+        assert_eq!(("b", ""), strip_common_affixes("aba", "aa"));
+        assert_eq!(("é", "è"), strip_common_affixes("café", "cafè"));
+        assert_eq!(("é", "è"), strip_common_affixes("éx", "èx"));
+        assert_eq!(
+            ("kitte", "sitti"),
+            strip_common_affixes("kittens", "sittins")
+        );
     }
 
     #[test]
