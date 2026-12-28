@@ -1,4 +1,48 @@
 //! This library implements string similarity metrics.
+//!
+//! # Choosing a metric
+//!
+//! Use a distance when you want to limit the number of edits. Smaller is closer.
+//!
+//! - [`hamming`] counts substitutions between strings of equal length.
+//! - [`levenshtein`] also allows insertions and deletions.
+//! - [`damerau_levenshtein`] counts swapping adjacent characters as one edit.
+//!   [`osa_distance`] restricts each substring to one edit. For example, turning
+//!   `ab` into `bca` takes two edits with Damerau-Levenshtein (swap, then
+//!   insert) and three with optimal string alignment.
+//!
+//! For a similarity score between 0 and 1, larger is closer.
+//!
+//! - [`normalized_levenshtein`] and [`normalized_damerau_levenshtein`] scale
+//!   the edit distance by the length of the longer string.
+//! - [`jaro`] considers matching characters and their order. [`jaro_winkler`]
+//!   gives similar strings an extra boost for sharing a prefix.
+//! - [`sorensen_dice`] compares adjacent character pairs after removing whitespace.
+//!
+//! # Finding a close match
+//!
+//! A spelling suggestion can allow a single transposition while rejecting
+//! unrelated words. This search keeps the first candidate in a tie.
+//!
+//! ```
+//! use strsim::damerau_levenshtein;
+//!
+//! fn suggest<'a>(query: &str, words: &[&'a str], max_edits: usize) -> Option<&'a str> {
+//!     words
+//!         .iter()
+//!         .map(|&word| (word, damerau_levenshtein(query, word)))
+//!         .min_by_key(|&(_, edits)| edits)
+//!         .filter(|&(_, edits)| edits <= max_edits)
+//!         .map(|(word, _)| word)
+//! }
+//!
+//! let colors = ["black", "blue", "green"];
+//! assert_eq!(suggest("bule", &colors, 1), Some("blue"));
+//! assert_eq!(suggest("blue", &colors, 0), Some("blue"));
+//! assert_eq!(suggest("gry", &["gray", "grey"], 1), Some("gray"));
+//! assert_eq!(suggest("red", &colors, 1), None);
+//! assert_eq!(suggest("blue", &[], 1), None);
+//! ```
 
 #![forbid(unsafe_code)]
 #![warn(rust_2018_idioms)]
